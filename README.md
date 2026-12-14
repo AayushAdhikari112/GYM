@@ -1,16 +1,42 @@
-# React + Vite
+# FORGE — Gym Management System
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+This is a gym management system built from the *Gym Management System — Owner Plan*. It has two parts:
+- a React dashboard for the owner and the front desk
+- a Node/PostgreSQL server that runs the rules, the automatic jobs and the payments
 
-Currently, two official plugins are available:
+## Run it
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+You need two terminals. In the first one, start the API server (http://localhost:4000):
 
-## React Compiler
+```powershell
+cd server
+copy .env.example .env   # set SEED_PASSWORD (the demo staff password) and the secrets
+npm install
+npm run dev
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+In the second one, start the dashboard (http://localhost:5173):
 
-## Expanding the Oxlint configuration
+```powershell
+npm install
+npm run dev
+```
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+Sign in as `owner@forgegym.np` or `desk@forgegym.np`, with the `SEED_PASSWORD` you set in `server/.env`.
+The dev server forwards `/api` to port 4000.
+
+## What is where
+
+| Folder | Contents |
+|---|---|
+| `src/pages`, `src/components` | Screens: dashboard, front desk, members, payments, attendance, approvals, automation, expenses, plans, reports, audit log, settings, and the member payment page |
+| `src/lib/engine.js` | Business rules: statuses, grace, access, quotes, message templates. Both the screens and the server use them. |
+| `src/lib/store.jsx`, `src/lib/api.js` | Load the gym's data from the server; every change is an API call |
+| `server/` | API, database schema, scheduler, message outbox, payment webhooks and tests. See [server/README.md](server/README.md). |
+
+## Tests
+
+```powershell
+cd server
+npm test
+```
