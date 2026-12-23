@@ -1,11 +1,12 @@
-import { useMemo, useRef, useState } from 'react'
-import { CreditCard, DoorOpen, QrCode, Search, UserPlus, Wallet } from 'lucide-react'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { Camera, CreditCard, DoorOpen, Search, UserPlus, Wallet } from 'lucide-react'
 import { useGym } from '../lib/store'
 import { memberOf } from '../lib/engine'
 import { memberRows } from '../lib/selectors'
 import { fmtDate, fmtTime, money, toISODate } from '../lib/utils'
 import { Avatar, Badge, Button, Card, Empty, PageHeader, StatusBadge } from '../components/ui'
 import { CheckinResult, DuesModal, MemberFormModal, ReceiptModal, RenewModal } from '../components/MemberDialogs'
+import { ScanModal } from '../components/CardDialogs'
 
 export default function FrontDesk({ go }) {
   const { state, today, run } = useGym()
@@ -35,9 +36,27 @@ export default function FrontDesk({ go }) {
     if (res) setResult({ ...res, memberId: id })
   }
 
+  // QR card (FGC-…) from the camera or a USB scanner: the server finds the member and checks them in
+  const checkInByCard = useCallback(
+    async (text) => {
+      const res = await run((api) => api.post('/checkins', { code: text.trim(), device: 'Front desk QR' }))
+      if (res?.member) {
+        setSelected(res.member.id)
+        setResult({ ...res, memberId: res.member.id })
+      }
+      return res
+    },
+    [run],
+  )
+
   const onKey = (e) => {
     if (e.key !== 'Enter') return
     const t = q.trim().toLowerCase()
+    if (t.startsWith('fgc-')) {
+      checkInByCard(q)
+      setQ('')
+      return
+    }
     const exact = rows.find((r) => r.code.toLowerCase() === t)
     if (exact) {
       // scanned pass code → check in straight away
@@ -77,13 +96,15 @@ export default function FrontDesk({ go }) {
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
                   onKeyDown={onKey}
-                  placeholder="Name, phone or scan pass code (FG-1001)…"
+                  placeholder="Name, phone, member code or scan QR card…"
                   className="min-w-0 flex-1 bg-transparent text-[16px] outline-none"
                   aria-label="Search member or scan pass"
                 />
-                <QrCode size={20} className="text-[#9aa29a]" />
+                <Button size="sm" variant="secondary" icon={Camera} onClick={() => setModal('scan')}>
+                  Scan card
+                </Button>
               </div>
-              <p className="text-[11px] text-[#8c948c]">Scanning a pass code and pressing Enter checks the member in at once.</p>
+              <p className="text-[11px] text-[#8c948c]">Scanning a QR card (camera or USB scanner) or typing a member code and pressing Enter checks the member in at once.</p>
               {matches.length > 0 && (
                 <ul className="grid gap-1.5">
                   {matches.map((r) => (
@@ -182,6 +203,7 @@ export default function FrontDesk({ go }) {
       {modal === 'dues' && sel && <DuesModal memberId={sel.id} onClose={() => setModal(null)} onDone={setReceipt} />}
       {modal === 'add' && <MemberFormModal onClose={() => setModal(null)} onCreated={(r) => (setSelected(r.member.id), r.pay && setReceipt(r.pay))} />}
       {receipt && <ReceiptModal payment={receipt} onClose={() => setReceipt(null)} />}
+      {modal === 'scan' && <ScanModal onClose={() => setModal(null)} onCode={checkInByCard} />}
     </>
   )
 }

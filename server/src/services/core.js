@@ -73,6 +73,8 @@ export async function nextCounter(ctx, name) {
 }
 
 export const payUrl = (config, m) => `${config.publicUrl}/#/pay/${m.payToken}`
+/** The member's own page: card, days left, visits, receipts, freeze request. */
+export const memberPageUrl = (config, m) => `${config.publicUrl}/#/me/${m.payToken}`
 
 export function memberVars(ctx, m) {
   const plan = ctx.plans.find((p) => p.id === m.planId)
@@ -83,6 +85,7 @@ export function memberVars(ctx, m) {
     code: m.code,
     gym: ctx.settings.gymName || ctx.gym.name,
     link: payUrl(ctx.config, m),
+    pageLink: memberPageUrl(ctx.config, m),
     amount: money(m.balanceDue, ctx.settings.currency),
   }
 }

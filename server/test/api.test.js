@@ -122,6 +122,63 @@ describe('renewal length, extra days and start date', () => {
   })
 })
 
+describe('QR card and member page', () => {
+  const pick = async () => {
+    const [m] = await t.db.query(
+      `select id, pay_token, card_code from members where end_date >= current_date + 20 and start_date <= current_date
+       and freeze_until is null and balance_due = 0 order by code desc limit 1`,
+    )
+    return m
+  }
+
+  test('every member has a card code; scanning it checks the right member in', async () => {
+    const [{ n }] = await t.db.query('select count(*)::int as n from members where card_code is null or length(card_code) <> 12')
+    assert.equal(n, 0)
+    const m = await pick()
+    const desk = await login(t.app, 'desk')
+    const res = (await desk('POST', '/api/checkins', { code: `fgc-${m.card_code.toLowerCase()}`, device: 'Front desk QR' })).json()
+    assert.equal(res.member.id, m.id)
+    const bad = await desk('POST', '/api/checkins', { code: 'FGC-000000000000' })
+    assert.equal(bad.statusCode, 404)
+  })
+
+  test('member page shows card, days left, visits and receipts; no staff data', async () => {
+    const m = await pick()
+    const res = await t.app.inject({ method: 'GET', url: `/api/public/me/${m.pay_token}` })
+    assert.equal(res.statusCode, 200)
+    const d = res.json()
+    assert.equal(d.member.card, `FGC-${m.card_code}`)
+    assert.ok(d.member.daysLeft >= 20)
+    assert.ok(Array.isArray(d.receipts) && Array.isArray(d.visitDays))
+    assert.ok(['quiet', 'normal', 'busy'].includes(d.crowd.level))
+    assert.equal(d.member.phone, undefined, 'no personal details beyond the member’s own card')
+    assert.equal((await t.app.inject({ method: 'GET', url: '/api/public/me/not-a-real-token' })).statusCode, 404)
+  })
+
+  test('member can freeze once from their page; within the limit it applies at once', async () => {
+    const m = await pick()
+    const [before] = await t.db.query('select end_date from members where id = $1', [m.id])
+    const url = `/api/public/me/${m.pay_token}/freeze`
+    assert.equal((await t.app.inject({ method: 'POST', url, payload: { days: 7 } })).statusCode, 400, 'reason required')
+    const ok = await t.app.inject({ method: 'POST', url, payload: { days: 7, reason: 'Travel' } })
+    assert.equal(ok.json().status, 'applied')
+    const [after] = await t.db.query('select end_date from members where id = $1', [m.id])
+    assert.equal(Math.round((Date.parse(after.end_date) - Date.parse(before.end_date)) / 86400000), 7)
+    assert.equal((await t.app.inject({ method: 'POST', url, payload: { days: 7, reason: 'Again' } })).statusCode, 400)
+  })
+
+  test('a new card disables the old QR code and the old link', async () => {
+    const m = await pick()
+    const owner = await login(t.app, 'owner')
+    const { cardCode } = (await owner('POST', `/api/members/${m.id}/card/reissue`)).json()
+    assert.notEqual(cardCode, m.card_code)
+    assert.equal((await owner('POST', '/api/checkins', { code: `FGC-${m.card_code}` })).statusCode, 404)
+    assert.equal((await t.app.inject({ method: 'GET', url: `/api/public/me/${m.pay_token}` })).statusCode, 404)
+    const sent = (await owner('POST', `/api/members/${m.id}/card/send`)).json()
+    assert.match(sent.message.text, /#\/me\//)
+  })
+})
+
 describe('AD and BS calendar', () => {
   test('conversion matches known dates both ways', async () => {
     const { adToBS, bsToAD, fmtBS, bsMonthDays } = await import('../../src/lib/utils.js')

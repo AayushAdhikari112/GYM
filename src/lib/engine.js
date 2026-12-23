@@ -37,6 +37,7 @@ export const TEMPLATE_META = {
   inactivity: { label: 'Inactivity nudge', kind: 'marketing' },
   birthday: { label: 'Birthday', kind: 'marketing' },
   freeze: { label: 'Freeze confirmed', kind: 'billing' },
+  memberCard: { label: 'Membership card', kind: 'billing' },
   broadcast: { label: 'Broadcast', kind: 'marketing' },
   ownerSummary: { label: 'Owner daily summary', kind: 'owner' },
 }
@@ -55,6 +56,8 @@ export const DEFAULT_TEMPLATES = {
   inactivity: "Hi {name}, we haven't seen you in {days} days. Your next workout is waiting at {gym}!",
   birthday: 'Happy birthday {name}! Enjoy a free smoothie at the {gym} front desk this week.',
   freeze: 'Hi {name}, your membership is frozen from {from} to {until}. Your new end date is {endDate}.',
+  memberCard:
+    'Hi {name}, here is your {gym} membership card. Show the QR code at the front desk to check in, and see your days left, visits and receipts here: {pageLink}',
 }
 
 export const DEFAULT_SETTINGS = {
@@ -95,6 +98,12 @@ export function payLink(m) {
   const base = typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : ''
   // the server gives each member a private token, so links cannot be guessed from member ids
   return `${base}#/pay/${m.payToken || m.id}`
+}
+
+/** The member's own page with their QR card (same private token as the pay link). */
+export function memberPageLink(m) {
+  const base = typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : ''
+  return `${base}#/me/${m.payToken || m.id}`
 }
 
 export function audit(s, ctx, action, detail = '') {

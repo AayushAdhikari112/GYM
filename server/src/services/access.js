@@ -27,12 +27,21 @@ export async function decideAccess(ctx, m) {
   return { ok: true, reason: 'Valid membership' }
 }
 
+/** Text inside a member's QR card: FGC-<card code>. */
+export const CARD_PREFIX = 'FGC-'
+
 export async function checkIn(ctx, { memberId, code, device = 'Front desk' }) {
-  const [row] = await ctx.q(`select * from members where gym_id = $1 and ${memberId ? 'id' : 'upper(code)'} = $2`, [
-    ctx.gym.id,
-    memberId || String(code || '').trim().toUpperCase(),
-  ])
-  if (!row) throw notFound('No member with that pass')
+  let row
+  if (memberId) {
+    ;[row] = await ctx.q('select * from members where gym_id = $1 and id = $2', [ctx.gym.id, memberId])
+  } else {
+    const c = String(code || '').trim().toUpperCase()
+    // a QR card (FGC-…) or the member code typed / scanned from a printed pass (FG-1001)
+    ;[row] = c.startsWith(CARD_PREFIX)
+      ? await ctx.q('select * from members where gym_id = $1 and card_code = $2', [ctx.gym.id, c.slice(CARD_PREFIX.length)])
+      : await ctx.q('select * from members where gym_id = $1 and upper(code) = $2', [ctx.gym.id, c])
+  }
+  if (!row) throw notFound(String(code || '').toUpperCase().startsWith(CARD_PREFIX) ? 'This card is not valid any more (it may have been replaced)' : 'No member with that pass')
   const m = memberOut(row)
   const res = await decideAccess(ctx, m)
   await ctx.q('insert into checkins (id, gym_id, member_id, at, device, result, reason, flag) values ($1,$2,$3,$4,$5,$6,$7,$8)', [

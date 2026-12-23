@@ -37,6 +37,7 @@ import Reports from './pages/Reports'
 import AuditLog from './pages/AuditLog'
 import Settings from './pages/Settings'
 import PayPage from './pages/PayPage'
+import MemberPage from './pages/MemberPage'
 
 const NAV = [
   { group: 'Daily', items: [
@@ -248,6 +249,8 @@ function Root() {
   const hash = useHashRoute()
   const pay = hash.match(/^#\/pay\/([\w-]+)/)
   if (pay) return <PayPage token={pay[1]} />
+  const me = hash.match(/^#\/me\/([\w-]+)/)
+  if (me) return <MemberPage token={me[1]} />
   if (!user) return <LoginPage />
   if (!state) return <Loading />
   return <Shell />

@@ -1,7 +1,7 @@
 // Staff API (owner and front desk). Everything here needs a signed-in user.
 import { DEFAULT_SETTINGS, quoteRenewal, renewalOptionsError } from '../../../src/lib/engine.js'
 import { addDays, toCSV } from '../../../src/lib/utils.js'
-import { badRequest, camel, forbidden, hashPassword, newId, notFound, verifyPassword } from '../lib.js'
+import { badRequest, camel, forbidden, hashPassword, newId, newToken, notFound, verifyPassword } from '../lib.js'
 import { audit, buildCtx, enqueueMessage, mergeSettings } from '../services/core.js'
 import { closeDay, expectedCash, payDues, renew, validMethod } from '../services/billing.js'
 import { decideApproval, requestApproval } from '../services/approvals.js'
@@ -209,6 +209,30 @@ export default async function staffRoutes(app) {
         const msg = await enqueueMessage(ctx, { memberId: m.id, template, vars: { days } })
         await audit(ctx, 'Manual message sent', `${m.name}: ${template}`)
         return { message: msg }
+      }),
+    )
+
+    /* ---------- QR membership card and member page ---------- */
+
+    api.post('/members/:id/card/send', async (req) =>
+      ctxOf(req, async (ctx) => {
+        const m = await getMember(ctx, req.params.id)
+        const msg = await enqueueMessage(ctx, { memberId: m.id, template: 'memberCard' })
+        await audit(ctx, 'Membership card sent', m.name)
+        return { message: msg }
+      }),
+    )
+    // lost phone or card: a new QR code and a new private link; the old ones stop working at once
+    api.post('/members/:id/card/reissue', async (req) =>
+      ctxOf(req, async (ctx) => {
+        const m = await getMember(ctx, req.params.id)
+        const [row] = await ctx.q(
+          `update members set card_code = upper(substr(md5(random()::text || clock_timestamp()::text), 1, 12)), pay_token = $1
+           where gym_id = $2 and id = $3 returning card_code`,
+          [newToken(), ctx.gym.id, m.id],
+        )
+        await audit(ctx, 'Membership card replaced', `${m.name}: old QR code and member link disabled`)
+        return { cardCode: row.card_code }
       }),
     )
 

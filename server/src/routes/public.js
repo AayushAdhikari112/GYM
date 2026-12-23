@@ -2,11 +2,29 @@
 // the mock gateway's checkout page and the door scanner.
 import { timingSafeEqual } from 'node:crypto'
 import { quoteRenewal } from '../../../src/lib/engine.js'
-import { fmtDate, money } from '../../../src/lib/utils.js'
+import { addDays, fmtDate, money } from '../../../src/lib/utils.js'
 import { badRequest, camel, newId, newToken, notFound } from '../lib.js'
 import { buildCtx, memberOut, statusOf } from '../services/core.js'
 import { payDues, recordFailedPayment, renew } from '../services/billing.js'
-import { checkIn } from '../services/access.js'
+import { CARD_PREFIX, checkIn } from '../services/access.js'
+import { requestApproval } from '../services/approvals.js'
+
+/** Weeks in a row (ending this week or last week) with at least one visit. Weeks start on Sunday. */
+function weekStreak(days, today) {
+  const weekOf = (d) => {
+    const t = new Date(`${d}T00:00:00Z`)
+    return Math.floor((t.getTime() / 86400000 + 4) / 7) // Sunday-based week number
+  }
+  const weeks = new Set(days.map(weekOf))
+  let w = weekOf(today)
+  if (!weeks.has(w)) w -= 1 // this week has not started yet for them
+  let n = 0
+  while (weeks.has(w)) {
+    n += 1
+    w -= 1
+  }
+  return n
+}
 
 const ONLINE_METHODS = ['esewa', 'khalti', 'fonepay', 'card']
 const GATEWAY_USER = { id: null, name: 'Payment gateway', role: 'system' }
@@ -58,6 +76,102 @@ export default async function publicRoutes(app) {
         [newId('pi'), m.gymId, m.id, purpose, purpose === 'renew' ? planId : null, amount, method, gateway.name],
       )
       return { intentId: intent.id, amount, checkoutUrl: gateway.checkoutUrl(camel(intent)) }
+    })
+  })
+
+  /* ---------- member's own page: QR card, days left, visits, receipts, freeze request ---------- */
+
+  app.get('/api/public/me/:token', async (req) => {
+    const m = await memberByToken(db.query, req.params.token)
+    const ctx = await buildCtx(db.query, config, m.gymId, null)
+    const tz = ctx.gym.timezone
+    const plan = ctx.plans.find((p) => p.id === m.planId)
+    const [visitRows, payRows, [crowd], [pendingFreeze]] = await Promise.all([
+      db.query(
+        `select at, (at at time zone $2)::date::text as day, result, reason from checkins
+         where member_id = $1 and at > now() - interval '400 days' order by at desc`,
+        [m.id, tz],
+      ),
+      db.query(
+        `select receipt_no, date, at, amount, total, price, discount, method, kind, status, refunded, period_start, period_end, plan_id, taken_by
+         from payments where member_id = $1 and status = 'paid' order by at desc limit 30`,
+        [m.id],
+      ),
+      db.query(`select count(*)::int as n from checkins where gym_id = $1 and result = 'allowed' and at > now() - interval '90 minutes'`, [m.gymId]),
+      db.query(`select days, payload, created_at from approvals where member_id = $1 and type = 'freeze' and status = 'pending' order by created_at desc limit 1`, [m.id]),
+    ])
+    const allowed = visitRows.filter((v) => v.result === 'allowed')
+    const days = [...new Set(allowed.map((v) => v.day))]
+    const month = ctx.today.slice(0, 7)
+    const status = statusOf(ctx, m)
+    const daysLeft = m.endDate ? Math.round((Date.parse(m.endDate) - Date.parse(ctx.today)) / 86400000) : null
+    const inside = crowd?.n || 0
+    return {
+      gym: { name: ctx.settings.gymName, phone: ctx.settings.gymPhone, address: ctx.settings.address, currency: ctx.settings.currency, calendar: ctx.settings.calendar },
+      today: ctx.today,
+      member: {
+        name: m.name,
+        code: m.code,
+        card: `${CARD_PREFIX}${m.cardCode}`,
+        status,
+        plan: plan ? { name: plan.name, accessStart: plan.accessStart, accessEnd: plan.accessEnd } : null,
+        startDate: m.startDate,
+        endDate: m.endDate,
+        daysLeft,
+        totalDays: m.startDate && m.endDate ? Math.round((Date.parse(m.endDate) - Date.parse(m.startDate)) / 86400000) + 1 : null,
+        balanceDue: m.balanceDue,
+        freezeFrom: m.freezeFrom,
+        freezeUntil: m.freezeUntil,
+        joinedAt: m.joinedAt,
+        referralCode: m.referralCode,
+      },
+      stats: {
+        visitsThisMonth: days.filter((d) => d.startsWith(month)).length,
+        visitsTotal: days.length,
+        weekStreak: weekStreak(days, ctx.today),
+        lastVisit: days[0] || null,
+      },
+      visitDays: days.slice(0, 120),
+      recentVisits: visitRows.slice(0, 15).map((v) => ({ at: v.at, result: v.result, reason: v.result === 'allowed' ? '' : v.reason })),
+      receipts: payRows.map((p) => ({
+        receiptNo: p.receipt_no,
+        date: p.date,
+        amount: p.amount,
+        total: p.total,
+        price: p.price,
+        discount: p.discount,
+        method: p.method,
+        kind: p.kind,
+        refunded: p.refunded,
+        plan: ctx.plans.find((x) => x.id === p.plan_id)?.name || '',
+        periodStart: p.period_start,
+        periodEnd: p.period_end,
+        takenBy: p.taken_by,
+      })),
+      crowd: { insideNow: inside, level: inside < 8 ? 'quiet' : inside < 20 ? 'normal' : 'busy' },
+      freeze: {
+        canRequest: status === 'active' && !pendingFreeze && !(m.freezeUntil && m.freezeUntil >= ctx.today),
+        pending: pendingFreeze ? { days: pendingFreeze.days, from: pendingFreeze.payload?.from || null } : null,
+        autoDays: ctx.settings.freezeAutoDays,
+      },
+    }
+  })
+
+  app.post('/api/public/me/:token/freeze', async (req) => {
+    const days = Math.round(Number(req.body?.days))
+    const reason = String(req.body?.reason || '').trim().slice(0, 200)
+    if (!(days >= 3 && days <= 60)) throw badRequest('Choose 3 to 60 days')
+    if (!reason) throw badRequest('Tell the gym why (e.g. travel, illness)')
+    return db.tx(async (q) => {
+      const m = await memberByToken(q, req.params.token)
+      const ctx = await buildCtx(q, config, m.gymId, { id: null, name: `${m.name} (member page)`, role: 'member' })
+      const from = req.body?.from || ctx.today
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || from < ctx.today || from > addDays(ctx.today, 30)) throw badRequest('Start the freeze within the next 30 days')
+      if (statusOf(ctx, m) !== 'active') throw badRequest('Only an active membership can be frozen')
+      const [pending] = await q(`select id from approvals where member_id = $1 and type = 'freeze' and status = 'pending'`, [m.id])
+      if (pending || (m.freezeUntil && m.freezeUntil >= ctx.today)) throw badRequest('You already have a freeze requested or running')
+      const { approval } = await requestApproval(ctx, { type: 'freeze', memberId: m.id, days, reason, payload: { from } })
+      return { status: approval.status === 'pending' ? 'pending' : 'applied' }
     })
   })
 

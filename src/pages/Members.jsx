@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Copy, CreditCard, DoorOpen, Download, Megaphone, Pencil, Search, Send, Snowflake, Trash2, UserPlus, Wallet, X } from 'lucide-react'
+import { Copy, CreditCard, DoorOpen, Download, Megaphone, Pencil, QrCode, Search, Send, Snowflake, Trash2, UserPlus, Wallet, X } from 'lucide-react'
 import { useGym } from '../lib/store'
 import { memberOf, methodLabel, payLink, TEMPLATE_META } from '../lib/engine'
 import { isInactive, memberRows } from '../lib/selectors'
@@ -7,6 +7,7 @@ import { downloadFile, fmtDate, fmtDateTime, money, toCSV } from '../lib/utils'
 import { Avatar, Badge, Button, Card, Empty, PageHeader, StatusBadge, Tabs, inputCls, td, th } from '../components/ui'
 import { CheckinResult, DuesModal, FreezeModal, MemberFormModal, ReceiptModal, RenewModal } from '../components/MemberDialogs'
 import { BroadcastModal } from '../components/Broadcast'
+import { CardModal } from '../components/CardDialogs'
 
 const FILTERS = [
   { id: 'all', label: 'All', test: () => true },
@@ -248,6 +249,9 @@ function MemberDrawer({ id, onClose, onReceipt }) {
                 Freeze
               </Button>
             )}
+            <Button size="sm" variant="secondary" icon={QrCode} onClick={() => setModal('card')}>
+              Card
+            </Button>
             <Button size="sm" variant="secondary" icon={Send} onClick={remind}>
               Send pay link
             </Button>
@@ -371,6 +375,7 @@ function MemberDrawer({ id, onClose, onReceipt }) {
       {modal === 'renew' && <RenewModal memberId={id} onClose={() => setModal(null)} onDone={onReceipt} />}
       {modal === 'dues' && <DuesModal memberId={id} onClose={() => setModal(null)} onDone={onReceipt} />}
       {modal === 'freeze' && <FreezeModal memberId={id} onClose={() => setModal(null)} />}
+      {modal === 'card' && <CardModal memberId={id} onClose={() => setModal(null)} />}
       {modal === 'edit' && <MemberFormModal memberId={id} onClose={() => setModal(null)} />}
     </div>
   )
