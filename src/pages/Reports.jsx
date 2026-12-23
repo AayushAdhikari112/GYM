@@ -6,6 +6,7 @@ import { monthStart, moneySummary, renewalStats } from '../lib/selectors'
 import { addDays, diffDays, fmtDate, money, toISODate } from '../lib/utils'
 import { Button, Card, Field, PageHeader, Progress, inputCls } from '../components/ui'
 import { rangeDates } from './Payments'
+import { DateInput } from '../components/DateInput'
 
 const RANGES = [
   { id: 'month', label: 'This month' },
@@ -124,7 +125,7 @@ export default function Reports() {
         <Card title="Owner daily summary" subtitle="Sent automatically every night; preview or resend any day">
           <div className="p-4 grid gap-3">
             <Field label="Day">
-              <input className={`${inputCls} max-w-[200px]`} type="date" max={today} value={summaryDate} onChange={(e) => setSummaryDate(e.target.value)} />
+              <DateInput className="max-w-[300px]" required today={today} max={today} value={summaryDate} onChange={setSummaryDate} />
             </Field>
             <pre className="whitespace-pre-wrap rounded-lg bg-[#e7f5dc] border border-[#cfe5be] p-3 text-[12.5px] text-[#26341f] font-sans">{summary.text}</pre>
             <Button size="sm" icon={Send} className="justify-self-start" onClick={sendSummary}>

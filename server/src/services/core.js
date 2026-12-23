@@ -1,7 +1,7 @@
 // Shared building blocks for all services: request context, audit log,
 // counters, member loading and the message outbox.
 import { DEFAULT_SETTINGS, TEMPLATE_META, memberStatus, renderTemplate } from '../../../src/lib/engine.js'
-import { fmtDate, money } from '../../../src/lib/utils.js'
+import { fmtDate, money, setDateMode } from '../../../src/lib/utils.js'
 import { camel, newId, notFound, wallClock } from '../lib.js'
 
 export function mergeSettings(saved = {}) {
@@ -16,6 +16,8 @@ export async function buildCtx(q, config, gymId, user) {
   const [gym] = await q('select * from gyms where id = $1', [gymId])
   if (!gym) throw notFound('Gym not found')
   const settings = mergeSettings(gym.settings)
+  // dates in messages, receipts and the audit log follow the gym's calendar setting (one gym per server)
+  setDateMode(settings.calendar)
   const offset = config.allowClockSim ? settings.clockOffsetDays || 0 : 0
   const clock = wallClock(gym.timezone, offset)
   // shortest plans first; the full-access plan before the cheaper restricted one of the same length

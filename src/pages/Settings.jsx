@@ -61,6 +61,7 @@ function General() {
     gymPhone: s.gymPhone,
     address: s.address,
     currency: s.currency,
+    calendar: s.calendar || 'both',
     targetRevenue: s.targetRevenue,
     targetNewMembers: s.targetNewMembers,
   }))
@@ -82,6 +83,13 @@ function General() {
         </Field>
         <Field label="Currency symbol">
           <input className={inputCls} value={f.currency} onChange={set('currency')} />
+        </Field>
+        <Field label="Calendar" hint="How dates are shown across the app, on receipts and in messages">
+          <select className={inputCls} value={f.calendar} onChange={set('calendar')}>
+            <option value="both">AD and BS — 23 Dec 2026 (08 Poush 2083)</option>
+            <option value="ad">AD only — 23 Dec 2026</option>
+            <option value="bs">BS only — 08 Poush 2083 BS</option>
+          </select>
         </Field>
         <Field label="Monthly revenue target">
           <input className={inputCls} type="number" value={f.targetRevenue} onChange={set('targetRevenue')} />

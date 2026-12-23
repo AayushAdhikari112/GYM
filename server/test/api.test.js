@@ -1,4 +1,4 @@
-import { after, before, describe, test } from 'node:test'
+﻿import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { login, makeApp, PASSWORD } from './helpers.js'
 import { deliverOutbox, runJob } from '../src/services/scheduler.js'
@@ -13,14 +13,14 @@ after(async () => {
 
 describe('auth and roles', () => {
   test('wrong password is refused, right one gives a token', async () => {
-    const bad = await t.app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'owner@forgegym.np', password: 'nope' } })
+    const bad = await t.app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'admin', password: 'nope' } })
     assert.equal(bad.statusCode, 401)
     const api = await login(t.app, 'owner')
     const me = await api('GET', '/api/auth/me')
     assert.equal(me.json().user.role, 'owner')
   })
 
-  test('no token → 401', async () => {
+  test('no token â†’ 401', async () => {
     const res = await t.app.inject({ method: 'GET', url: '/api/members' })
     assert.equal(res.statusCode, 401)
   })
@@ -69,6 +69,75 @@ describe('sign-up (Workflow 2)', () => {
     assert.equal(dupe.statusCode, 409)
     const noWaiver = await api('POST', '/api/members', { name: 'Y', phone: '9800002222', payment: { planId: 'p_monthly' } })
     assert.equal(noWaiver.statusCode, 400)
+  })
+})
+
+describe('renewal length, extra days and start date', () => {
+  test('4 months + 3 extra days from a picked start date', async () => {
+    const api = await login(t.app, 'owner')
+    const today = (await api('GET', '/api/auth/me')).json().today
+    const start = new Date(`${today}T00:00:00Z`)
+    start.setUTCDate(start.getUTCDate() - 2)
+    const startDate = start.toISOString().slice(0, 10)
+    const r = (await api('POST', '/api/members/m_032/renew', { planId: 'p_monthly', months: 4, extraDays: 3, startDate, method: 'cash' })).json()
+    assert.equal(r.payment.amount, 9500 + 3500, 'priced as Quarterly + Monthly')
+    assert.equal(r.payment.periodStart, startDate)
+    const end = new Date(`${startDate}T00:00:00Z`)
+    end.setUTCMonth(end.getUTCMonth() + 4)
+    end.setUTCDate(end.getUTCDate() - 1 + 3)
+    assert.equal(r.payment.periodEnd, end.toISOString().slice(0, 10))
+    const [m] = await t.db.query(`select end_date, plan_id from members where id = 'm_032'`)
+    assert.equal(m.end_date, r.payment.periodEnd)
+    assert.equal(m.plan_id, 'p_quarterly')
+  })
+
+  test('limits: 13 months, 8 extra days and far-off dates are refused', async () => {
+    const api = await login(t.app, 'desk')
+    for (const body of [{ months: 13 }, { months: 2, extraDays: 8 }, { months: 1, startDate: '2020-01-01' }, { months: 1, startDate: '2026-02-30' }]) {
+      const res = await api('POST', '/api/members/m_033/renew', { planId: 'p_monthly', method: 'cash', ...body })
+      assert.equal(res.statusCode, 400, JSON.stringify(body))
+    }
+  })
+
+  test('manual price: small cut goes through, a big cut from the desk needs approval', async () => {
+    const desk = await login(t.app, 'desk')
+    const ok = (await desk('POST', '/api/members/m_035/renew', { planId: 'p_monthly', months: 1, customPrice: 3300, method: 'cash' })).json()
+    assert.equal(ok.payment.amount, 3300)
+    assert.equal(ok.payment.price, 3500)
+    const big = (await desk('POST', '/api/members/m_036/renew', { planId: 'p_monthly', months: 1, customPrice: 2000, method: 'cash' })).json()
+    assert.equal(big.approval.status, 'pending')
+    const higher = (await desk('POST', '/api/members/m_037/renew', { planId: 'p_monthly', months: 1, customPrice: 4000, method: 'cash' })).json()
+    assert.equal(higher.payment.amount, 4000)
+    const neg = await desk('POST', '/api/members/m_037/renew', { planId: 'p_monthly', customPrice: -5, method: 'cash' })
+    assert.equal(neg.statusCode, 400)
+  })
+
+  test('a discounted renewal keeps its length when the owner approves it later', async () => {
+    const desk = await login(t.app, 'desk')
+    const req = (await desk('POST', '/api/members/m_034/renew', { planId: 'p_monthly', months: 2, extraDays: 7, discountPct: 20, method: 'cash' })).json()
+    assert.equal(req.approval.status, 'pending')
+    const owner = await login(t.app, 'owner')
+    const done = (await owner('POST', `/api/approvals/${req.approval.id}/decide`, { approve: true })).json()
+    assert.equal(done.result.amount, 5600, '2 × 3500 − 20%')
+  })
+})
+
+describe('AD and BS calendar', () => {
+  test('conversion matches known dates both ways', async () => {
+    const { adToBS, bsToAD, fmtBS, bsMonthDays } = await import('../../src/lib/utils.js')
+    assert.deepEqual(adToBS('2024-04-13'), { year: 2081, month: 0, date: 1 }) // 1 Baisakh 2081
+    assert.equal(fmtBS('2026-12-23'), '08 Poush 2083')
+    assert.equal(bsToAD(2083, 8, 1), '2026-12-16')
+    assert.equal(bsToAD(2083, 12, 1), bsToAD(2084, 0, 1), 'month 12 rolls into the next year')
+    assert.ok(bsMonthDays(2083, 0) >= 29 && bsMonthDays(2083, 0) <= 32)
+  })
+
+  test('calendar setting: only both, ad or bs', async () => {
+    const owner = await login(t.app, 'owner')
+    assert.equal((await owner('PUT', '/api/settings', { calendar: 'lunar' })).statusCode, 400)
+    assert.equal((await owner('PUT', '/api/settings', { calendar: 'bs' })).statusCode, 200)
+    assert.equal((await owner('GET', '/api/settings')).json().settings.calendar, 'bs')
+    await owner('PUT', '/api/settings', { calendar: 'both' })
   })
 })
 
@@ -128,7 +197,7 @@ describe('approvals (Workflow 7)', () => {
   })
 })
 
-describe('payment link → webhook → access (Workflow 3)', () => {
+describe('payment link â†’ webhook â†’ access (Workflow 3)', () => {
   test('signed webhook renews once; replays and bad signatures do nothing', async () => {
     const [{ pay_token: token }] = await t.db.query(`select pay_token from members where id = 'm_009'`)
     const page = await t.app.inject({ method: 'GET', url: `/api/public/pay/${token}` })

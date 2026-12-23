@@ -1,3 +1,5 @@
+import NepaliDate from 'nepali-date-converter'
+
 export const DAY = 86400000
 
 const pad = (n) => String(n).padStart(2, '0')
@@ -18,19 +20,85 @@ export function addDays(s, n) {
   return toISODate(d)
 }
 
+/** Same day n months later; clamps to the month's last day (31 Jan + 1 month = 28/29 Feb). */
+export function addMonths(s, n) {
+  const [y, m, d] = String(s).slice(0, 10).split('-').map(Number)
+  const first = new Date(y, m - 1 + n, 1)
+  const last = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate()
+  return toISODate(new Date(first.getFullYear(), first.getMonth(), Math.min(d, last)))
+}
+
+export const isISODate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && toISODate(parseDate(s)) === s
+
 /** a - b in whole days */
 export function diffDays(a, b) {
   return Math.round((parseDate(a) - parseDate(b)) / DAY)
 }
 
+/* ---------- Nepali calendar (Bikram Sambat) ---------- */
+
+export const BS_MONTHS = ['Baisakh', 'Jestha', 'Asar', 'Shrawan', 'Bhadra', 'Asoj', 'Kartik', 'Mangsir', 'Poush', 'Magh', 'Falgun', 'Chaitra']
+
+/** AD 'YYYY-MM-DD' → { year, month (0–11), date } in BS, or null outside the supported range (BS 2000–2090). */
+export function adToBS(s) {
+  if (!s) return null
+  try {
+    const { year, month, date } = new NepaliDate(parseDate(s)).getBS()
+    return { year, month, date }
+  } catch {
+    return null
+  }
+}
+
+/** BS year, month (0–11), day → AD 'YYYY-MM-DD', or null if out of range. */
+export function bsToAD(year, month, date) {
+  try {
+    const y = year + Math.floor(month / 12)
+    const m = ((month % 12) + 12) % 12
+    return toISODate(new NepaliDate(y, m, date).toJsDate())
+  } catch {
+    return null
+  }
+}
+
+export function bsMonthDays(year, month) {
+  const first = bsToAD(year, month, 1)
+  const next = bsToAD(year, month + 1, 1)
+  return first && next ? diffDays(next, first) : 30
+}
+
+export const fmtBS = (s, withYear = true) => {
+  const b = adToBS(s)
+  if (!b) return ''
+  return `${String(b.date).padStart(2, '0')} ${BS_MONTHS[b.month]}${withYear ? ` ${b.year}` : ''}`
+}
+
+/** How dates are shown: 'both' (default), 'ad' or 'bs'. Set from the gym's settings. */
+let dateMode = 'both'
+export const setDateMode = (m) => {
+  dateMode = ['ad', 'bs', 'both'].includes(m) ? m : 'both'
+}
+export const getDateMode = () => dateMode
+
+const fmtAD = (s, withYear) =>
+  parseDate(s).toLocaleDateString('en-GB', withYear ? { day: '2-digit', month: 'short', year: 'numeric' } : { day: '2-digit', month: 'short' })
+
+function fmtBoth(s, withYear) {
+  const ad = fmtAD(s, withYear)
+  const bs = fmtBS(s, withYear)
+  if (dateMode === 'ad' || !bs) return ad
+  if (dateMode === 'bs') return `${bs} BS`
+  return `${ad} (${bs})`
+}
+
 export function fmtDate(s) {
   if (!s) return '—'
-  return parseDate(s).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+  return fmtBoth(s, true)
 }
 
 export function fmtDayMonth(s) {
   if (!s) return '—'
-  return parseDate(s).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })
+  return fmtBoth(s, false)
 }
 
 export function fmtTime(iso) {

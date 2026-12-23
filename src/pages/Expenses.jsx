@@ -5,6 +5,7 @@ import { sum } from '../lib/engine'
 import { moneySummary } from '../lib/selectors'
 import { fmtDate, money, monthLabel, toISODate, parseDate } from '../lib/utils'
 import { Badge, Button, Card, Empty, Field, PageHeader, inputCls, td, th } from '../components/ui'
+import { DateInput } from '../components/DateInput'
 
 export const EXPENSE_CATEGORIES = ['Rent', 'Salaries', 'Trainers', 'Electricity', 'Water', 'Internet', 'Repairs', 'Equipment', 'Cleaning', 'Marketing', 'Supplies', 'Other']
 
@@ -54,7 +55,7 @@ export default function Expenses() {
             <form className="p-4 grid gap-3" onSubmit={submit}>
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Date">
-                  <input className={inputCls} type="date" max={today} value={form.date} onChange={set('date')} />
+                  <DateInput required today={today} max={today} value={form.date} onChange={(iso) => setForm((x) => ({ ...x, date: iso }))} />
                 </Field>
                 <Field label="Category">
                   <select className={inputCls} value={form.category} onChange={set('category')}>

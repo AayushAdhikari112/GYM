@@ -1,5 +1,5 @@
 // Staff API (owner and front desk). Everything here needs a signed-in user.
-import { DEFAULT_SETTINGS } from '../../../src/lib/engine.js'
+import { DEFAULT_SETTINGS, quoteRenewal, renewalOptionsError } from '../../../src/lib/engine.js'
 import { addDays, toCSV } from '../../../src/lib/utils.js'
 import { badRequest, camel, forbidden, hashPassword, newId, notFound, verifyPassword } from '../lib.js'
 import { audit, buildCtx, enqueueMessage, mergeSettings } from '../services/core.js'
@@ -97,6 +97,7 @@ export default async function staffRoutes(app) {
           const def = DEFAULT_SETTINGS[k]
           if (typeof def === 'number' && !Number.isFinite(Number(body[k]))) throw badRequest(`${k} must be a number`)
           if (Array.isArray(def) && !Array.isArray(body[k])) throw badRequest(`${k} must be a list`)
+          if (k === 'calendar' && !['both', 'ad', 'bs'].includes(body[k])) throw badRequest('calendar must be both, ad or bs')
           next[k] = typeof def === 'number' ? Number(body[k]) : body[k]
           changed.push(k)
         }
@@ -502,7 +503,22 @@ async function renewRequest(ctx, memberId, body) {
     if (!body.discountPct) pct = p.pct
   }
   if (pct < 0 || pct > 100) throw badRequest('Discount must be 0–100%')
-  const payload = { memberId, planId: plan.id, planName: plan.name, discountPct: pct, promo, method, paid: body.paid ?? null, note: body.note || '' }
+  // optional: length in months (1–12), free extra days (0–7) and a start date picked on the calendar
+  const opts = {
+    months: body.months == null || body.months === '' ? null : Number(body.months),
+    extraDays: body.extraDays == null || body.extraDays === '' ? 0 : Number(body.extraDays),
+    startDate: body.startDate || null,
+  }
+  // manual price typed by staff: replaces promo and discount %; a price below the list price counts as that much discount
+  if (body.customPrice != null && body.customPrice !== '') {
+    opts.customPrice = Number(body.customPrice)
+    promo = ''
+  }
+  const bad = renewalOptionsError(opts, ctx.today)
+  if (bad) throw badRequest(bad)
+  if (opts.customPrice != null) pct = quoteRenewal(ctx.rules, null, plan.id, 0, ctx.today, opts).pct
+  const label = opts.months ? `${opts.months} month(s)${opts.extraDays ? ` + ${opts.extraDays} day(s)` : ''}` : plan.name
+  const payload = { memberId, planId: plan.id, planName: label, discountPct: opts.customPrice != null ? 0 : pct, promo, method, paid: body.paid ?? null, note: body.note || '', ...opts }
   if (pct > 0) {
     const { approval, result } = await requestApproval(ctx, { type: 'discount', memberId, pct, reason: body.reason || (promo ? `Promo ${promo}` : 'Desk discount'), payload })
     return { approval, payment: result || null }

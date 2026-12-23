@@ -3,7 +3,8 @@ import { DEFAULT_SETTINGS, memberStatus } from './engine.js'
 import { addDays, diffDays, mulberry32, parseDate, toISODate } from './utils.js'
 
 export const USERS = [
-  { email: 'owner@forgegym.np', name: 'Jordan Lee', role: 'owner', title: 'Owner' },
+  // owner signs in with the login id "admin" (password: SEED_PASSWORD in server/.env)
+  { email: 'admin', name: 'Jordan Lee', role: 'owner', title: 'Owner' },
   { email: 'desk@forgegym.np', name: 'Mina Rai', role: 'desk', title: 'Front desk' },
 ]
 

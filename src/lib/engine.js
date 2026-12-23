@@ -1,7 +1,7 @@
 // Business rules and automation for the gym.
 // All functions that change data take a mutable copy of the state `s` and a context
 // `ctx` = { today: 'YYYY-MM-DD', now: Date, user: { name, role } }.
-import { addDays, diffDays, fmtDate, fmtHour, money, toISODate, uid } from './utils.js'
+import { addDays, addMonths, diffDays, fmtDate, fmtHour, isISODate, money, toISODate, uid } from './utils.js'
 
 export const METHODS = [
   { id: 'cash', label: 'Cash' },
@@ -62,6 +62,8 @@ export const DEFAULT_SETTINGS = {
   gymPhone: '+9779801000000',
   address: 'Kathmandu, Nepal',
   currency: 'Rs',
+  // how dates are shown and picked: 'both' = AD with BS (Bikram Sambat), 'ad' or 'bs'
+  calendar: 'both',
   graceDays: 2,
   reminderDays: [7, 3, 1],
   winbackDays: [3, 7, 30],
@@ -259,16 +261,112 @@ export function sendMessage(s, ctx, { memberId = null, template, vars = {}, key,
 
 /* ---------- money ---------- */
 
-export function quoteRenewal(s, m, planId, discountPct = 0, today) {
-  const plan = planOf(s, planId)
-  const price = plan?.price || 0
-  const pct = Math.max(0, Math.min(100, Number(discountPct) || 0))
-  const discount = Math.round((price * pct) / 100)
-  const total = price - discount
+/* ---------- renewal length and price ---------- */
+
+export const MAX_MONTHS = 12
+export const MAX_EXTRA_DAYS = 7
+/** How far back a start date may be set (to charge for grace days already used). */
+export const MAX_BACKDATE_DAYS = 31
+export const MAX_FUTURE_START_DAYS = 90
+
+export const planMonths = (p) => Math.max(1, Math.round((p?.durationDays || 30) / 30))
+const sameAccess = (a, b) => a.accessStart === b.accessStart && a.accessEnd === b.accessEnd
+
+/**
+ * Price for a number of months, built from the plans with the same access hours as the chosen one,
+ * longest first: 4 months of full access = Quarterly + Monthly. Missing pieces are prorated.
+ */
+export function priceForMonths(s, planId, months) {
+  const chosen = planOf(s, planId)
+  if (!chosen) return { price: 0, lines: [], plan: null }
+  // longest first; for plans of the same length the chosen plan wins, then the full-price one
+  const family = s.plans
+    .filter((p) => sameAccess(p, chosen))
+    .sort((a, b) => planMonths(b) - planMonths(a) || (b.id === chosen.id) - (a.id === chosen.id) || b.price - a.price)
+  let left = months
+  const lines = []
+  const usedLengths = new Set()
+  for (const p of family) {
+    const pm = planMonths(p)
+    if (usedLengths.has(pm)) continue // one plan per length
+    usedLengths.add(pm)
+    const count = Math.floor(left / pm)
+    if (count > 0) {
+      lines.push({ planId: p.id, name: p.name, count, price: p.price * count })
+      left -= count * pm
+    }
+  }
+  if (left > 0) {
+    // no plan short enough: charge the shortest one by the month
+    const small = family[family.length - 1]
+    const price = Math.round((small.price / planMonths(small)) * left)
+    lines.push({ planId: small.id, name: `${small.name} (${left} of ${planMonths(small)} months)`, count: 1, price })
+  }
+  return { price: lines.reduce((t, l) => t + l.price, 0), lines, plan: planOf(s, lines[0]?.planId) || chosen }
+}
+
+/** The day a renewal starts when nobody picks a date: the day after the current end, or today if it has lapsed. */
+export function defaultRenewalStart(s, m, today) {
   const activeNow = m && m.endDate && memberStatus(s, m, today) === 'active' && m.endDate >= today
-  const start = activeNow ? addDays(m.endDate, 1) : today
-  const end = addDays(start, (plan?.durationDays || 30) - 1)
-  return { plan, price, pct, discount, total, start, end }
+  return activeNow ? addDays(m.endDate, 1) : today
+}
+
+/**
+ * Quote for a renewal or a new membership.
+ * Without opts.months it sells the plan as defined (its price and number of days).
+ * With opts: months (1–12, calendar months), extraDays (0–7 free days) and startDate (picked on the calendar).
+ */
+export function quoteRenewal(s, m, planId, discountPct = 0, today, opts = {}) {
+  const pct = Math.max(0, Math.min(100, Number(discountPct) || 0))
+  const months = opts.months == null || opts.months === '' ? null : Math.round(Number(opts.months))
+  const extraDays = Math.max(0, Math.min(MAX_EXTRA_DAYS, Math.round(Number(opts.extraDays) || 0)))
+  const start = opts.startDate || defaultRenewalStart(s, m, today)
+
+  let plan, price, lines, end
+  if (months) {
+    const m2 = Math.max(1, Math.min(MAX_MONTHS, months))
+    ;({ plan, price, lines } = priceForMonths(s, planId, m2))
+    end = addDays(addMonths(start, m2), -1 + extraDays)
+  } else {
+    plan = planOf(s, planId)
+    price = plan?.price || 0
+    lines = plan ? [{ planId: plan.id, name: plan.name, count: 1, price }] : []
+    end = addDays(start, (plan?.durationDays || 30) - 1 + extraDays)
+  }
+  let discount = Math.round((price * pct) / 100)
+  let total = price - discount
+  let finalPct = pct
+  const custom = opts.customPrice != null && opts.customPrice !== '' && Number.isFinite(Number(opts.customPrice))
+  if (custom) {
+    // manual price typed by staff replaces the discount; below list price it counts as a discount
+    total = Math.max(0, Math.round(Number(opts.customPrice)))
+    discount = Math.max(0, price - total)
+    finalPct = price ? Math.round((discount / price) * 100) : 0
+  }
+  const overlap = !!(m?.endDate && start <= m.endDate) // starting before the paid period ends charges those days twice
+  return { plan, price, pct: finalPct, discount, total, custom, start, end, months, extraDays, lines, days: diffDays(end, start) + 1, overlap }
+}
+
+/** Checks a chosen start date / months / extra days. Returns an error message or ''. */
+export function renewalOptionsError(opts, today) {
+  if (opts.months != null && opts.months !== '') {
+    const n = Number(opts.months)
+    if (!Number.isInteger(n) || n < 1 || n > MAX_MONTHS) return `Choose 1 to ${MAX_MONTHS} months`
+  }
+  if (opts.extraDays != null && opts.extraDays !== '') {
+    const n = Number(opts.extraDays)
+    if (!Number.isInteger(n) || n < 0 || n > MAX_EXTRA_DAYS) return `Extra days must be 0 to ${MAX_EXTRA_DAYS}`
+  }
+  if (opts.customPrice != null && opts.customPrice !== '') {
+    const n = Number(opts.customPrice)
+    if (!Number.isFinite(n) || n < 0) return 'Enter a price of 0 or more'
+  }
+  if (opts.startDate) {
+    if (!isISODate(opts.startDate)) return 'Start date is not a valid date'
+    if (opts.startDate < addDays(today, -MAX_BACKDATE_DAYS)) return `Start date can be at most ${MAX_BACKDATE_DAYS} days ago`
+    if (opts.startDate > addDays(today, MAX_FUTURE_START_DAYS)) return `Start date can be at most ${MAX_FUTURE_START_DAYS} days ahead`
+  }
+  return ''
 }
 
 function resolveFailed(s, memberId) {

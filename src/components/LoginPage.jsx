@@ -24,7 +24,7 @@ export default function LoginPage() {
     setError('')
     setInfo('')
     if (!email.trim() || !password) {
-      setError('Enter your email and password.')
+      setError('Enter your login id and password.')
       return
     }
     setBusy(true)
@@ -107,15 +107,15 @@ export default function LoginPage() {
 
           <form className="grid gap-4" onSubmit={handleSubmit} noValidate>
             <label className="grid gap-1.5">
-              <span className="text-xs font-semibold text-[#3d443e]">Email address</span>
+              <span className="text-xs font-semibold text-[#3d443e]">Login id or email</span>
               <div className="h-11 flex items-center gap-2.5 px-3 rounded-lg border border-[#dde3de] bg-[#fafbfa] text-[#8c948c] focus-within:border-[#202521] focus-within:bg-white focus-within:text-[#202521] transition-colors">
                 <Mail size={16} />
                 <input
-                  type="email"
+                  type="text"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@forgegym.io"
-                  autoComplete="email"
+                  placeholder="admin"
+                  autoComplete="username"
                   className="min-w-0 flex-1 bg-transparent text-[13px] text-[#202520] outline-none placeholder:text-[#a0a7a0]"
                 />
               </div>

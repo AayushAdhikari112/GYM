@@ -23,7 +23,8 @@ export async function makeApp(env = {}) {
 }
 
 export async function login(app, who = 'owner') {
-  const res = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: `${who}@forgegym.np`, password: PASSWORD } })
+  const email = who === 'owner' ? 'admin' : `${who}@forgegym.np`
+  const res = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email, password: PASSWORD } })
   if (res.statusCode !== 200) throw new Error(`login failed: ${res.body}`)
   const { token } = res.json()
   return (method, url, payload) => app.inject({ method, url, payload, headers: { authorization: `Bearer ${token}` } })

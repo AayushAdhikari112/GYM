@@ -3,7 +3,7 @@
 // and every change is an API call followed by a refresh, so the server's rules always decide.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api, setUnauthorizedHandler, tokenStore } from './api'
-import { toISODate } from './utils'
+import { setDateMode, toISODate } from './utils'
 
 const USER_KEY = 'forge_gym_user'
 const TITLES = { owner: 'Owner', desk: 'Front desk', trainer: 'Trainer' }
@@ -59,6 +59,7 @@ export function GymProvider({ children }) {
         const snap = await api.get('/snapshot')
         setSkew(Date.parse(snap.meta.now) - Date.now())
         setTick(Date.now())
+        setDateMode(snap.settings?.calendar) // before the render that uses it
         setState(snap)
         setLoadError('')
         return snap

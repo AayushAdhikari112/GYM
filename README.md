@@ -22,7 +22,7 @@ npm install
 npm run dev
 ```
 
-Sign in as `owner@forgegym.np` or `desk@forgegym.np`, with the `SEED_PASSWORD` you set in `server/.env`.
+Sign in as `admin` (owner) or `desk@forgegym.np` (front desk), with the `SEED_PASSWORD` you set in `server/.env`. To change a login later, stop the API and run `node --env-file-if-exists=.env scripts/set-login.js <role> <login> <password>` in `server/`.
 The dev server forwards `/api` to port 4000.
 
 ## What is where

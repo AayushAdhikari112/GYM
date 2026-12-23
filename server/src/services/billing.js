@@ -1,5 +1,5 @@
 // Money: renewals, dues, failed payments, refunds, day close (plan sections 2B, Workflows 3 and 6).
-import { methodLabel, quoteRenewal } from '../../../src/lib/engine.js'
+import { methodLabel, quoteRenewal, renewalOptionsError } from '../../../src/lib/engine.js'
 import { addDays, fmtDate, money } from '../../../src/lib/utils.js'
 import { badRequest, camel, newId, notFound } from '../lib.js'
 import { audit, enqueueMessage, loadMember, nextCounter, statusOf } from './core.js'
@@ -32,11 +32,19 @@ export function validMethod(method) {
 }
 
 /** Renew (or start) a membership. Discount approval rules are applied by the caller. */
-export async function renew(ctx, { memberId, planId, discountPct = 0, promo = '', paid = null, method = 'cash', note = '', source = 'desk', gatewayRef = null }) {
+export async function renew(
+  ctx,
+  { memberId, planId, discountPct = 0, promo = '', paid = null, method = 'cash', note = '', source = 'desk', gatewayRef = null, months = null, extraDays = 0, startDate = null, customPrice = null },
+) {
   validMethod(method)
+  const opts = { months, extraDays, startDate: startDate || null, customPrice }
+  const bad = renewalOptionsError(opts, ctx.today)
+  if (bad) throw badRequest(bad)
   const m = await loadMember(ctx, memberId, { lock: true })
-  const quote = quoteRenewal(ctx.rules, m, planId, discountPct, ctx.today)
+  const quote = quoteRenewal(ctx.rules, m, planId, discountPct, ctx.today, opts)
   if (!quote.plan) throw badRequest('Unknown plan')
+  // a longer purchase may be priced from a longer plan (e.g. 12 months = Annual)
+  planId = quote.plan.id
   const amount = Math.max(0, Math.min(quote.total, paid == null || paid === '' ? quote.total : Math.round(Number(paid) || 0)))
   const wasActive = statusOf(ctx, m) === 'active'
   const isNew = !m.endDate
@@ -44,7 +52,7 @@ export async function renew(ctx, { memberId, planId, discountPct = 0, promo = ''
   const next = {
     ...m,
     planId,
-    startDate: !wasActive || !m.startDate ? quote.start : m.startDate,
+    startDate: !wasActive || !m.startDate || quote.start <= m.startDate ? quote.start : m.startDate,
     endDate: quote.end,
     balanceDue: m.balanceDue + Math.max(0, due),
     dueSince: due > 0 ? m.dueSince || ctx.today : m.dueSince,
@@ -85,8 +93,9 @@ export async function renew(ctx, { memberId, planId, discountPct = 0, promo = ''
   await audit(
     ctx,
     'Membership renewed',
-    `${m.name}: ${quote.plan.name} until ${fmtDate(quote.end)}, paid ${money(amount)} by ${methodLabel(method)}` +
-      (quote.discount ? `, discount ${quote.pct}%` : '') +
+    `${m.name}: ${quote.months ? `${quote.months} month(s)` : quote.plan.name} ${fmtDate(quote.start)} → ${fmtDate(quote.end)}, paid ${money(amount)} by ${methodLabel(method)}` +
+      (quote.extraDays ? `, +${quote.extraDays} free day(s)` : '') +
+      (quote.custom ? `, manual price ${money(quote.total)} (list ${money(quote.price)})` : quote.discount ? `, discount ${quote.pct}%` : '') +
       (due > 0 ? `, ${money(due)} added to dues` : ''),
     { endDate: m.endDate, balanceDue: m.balanceDue },
     { endDate: next.endDate, balanceDue: next.balanceDue },
